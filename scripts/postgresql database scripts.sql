@@ -1,3 +1,7 @@
+-- Drop and recreate the DataWarehouse database
+DROP DATABASE IF EXISTS "DataWarehouse" WITH (FORCE);
+CREATE DATABASE "DataWarehouse";
+
 --CREATE DATABASE
 CREATE DATABASE DATAWAREHOUSE;
 
