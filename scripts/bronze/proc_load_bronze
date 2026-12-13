@@ -1,3 +1,36 @@
+/*
+===============================================================================
+Stored Procedure: Load Bronze Layer (Source -> Bronze)
+===============================================================================
+Script Purpose:
+    This stored procedure loads data into the 'bronze' schema from external
+    CSV files using PostgreSQL.
+
+    It performs the following actions:
+    - Truncates the bronze tables before loading data.
+    - Uses the COPY command to load data from CSV files into bronze tables.
+    - Loads data from CRM and ERP source systems.
+    - Uses GET DIAGNOSTICS to retrieve the number of rows loaded.
+    - Tracks the execution time for each table and the entire batch.
+    - Uses RAISE NOTICE to display loading progress and execution details.
+    - Handles exceptions and displays error messages and SQLSTATE codes.
+    - Re-raises exceptions to prevent partial data loads.
+
+Parameters:
+    None.
+    This stored procedure does not accept any parameters or return any values.
+
+Prerequisites:
+    - The bronze schema and corresponding tables must already exist.
+    - CSV files must be accessible to the PostgreSQL server.
+    - The executing role must have the required database and file permissions.
+
+Usage Example:
+    CALL bronze.load_bronze();
+
+===============================================================================
+*/
+
 --INSERTING ROWS INTO DATABASE SOURCE TO DATABASE 'BEGIN AND COMMIT ARE OPTIONAL'
 CREATE OR REPLACE PROCEDURE bronze.load_bronze()
 AS $$
