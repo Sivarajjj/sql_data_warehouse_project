@@ -1,0 +1,258 @@
+/*
+===============================================================================
+DDL Script: Create Bronze Tables
+===============================================================================
+Script Purpose:
+    This script creates tables in the 'bronze' schema, dropping existing tables
+    if they already exist.
+    Run this script to re-define the DDL structure of 'bronze' Tables
+===============================================================================
+*/
+
+
+--CREATE TABLE crm_cust_info
+CREATE TABLE BRONZE.crm_cust_info(
+	cst_id int,
+	cst_key varchar(60),
+	cst_firstname varchar(50),
+	cst_lastname varchar(50),
+	cst_marital_status varchar(10),
+	cst_gndr varchar(50),
+	cst_create_date date
+	);
+
+--CREATE TABLE crm_prd_info
+CREATE TABLE BRONZE.crm_prd_info(
+	prd_id int,
+	prd_key	varchar(50),
+	prd_nm varchar(50),	
+	prd_cost int,
+	prd_line varchar(10),
+	prd_start_dt date,	
+	prd_end_dt date
+    );
+
+--CREATE TABLE crm_sales_details
+CREATE TABLE BRONZE.crm_sales_details(
+ 	sls_ord_num varchar(50),
+	sls_prd_key	varchar(50),
+	sls_cust_id	int,
+	sls_order_dt int,
+	sls_ship_dt int,	
+	sls_due_dt int,	
+	sls_sales int,
+	sls_quantity int,	
+	sls_price int
+	);
+
+--CREATE TABLE erp_cust_az12
+CREATE TABLE BRONZE.erp_cust_az12(
+	CID varchar(50),
+	BDATE date,
+	GEN varchar(50)
+	);
+
+--CREATE TABLE erp_loc_a101
+CREATE TABLE BRONZE.erp_loc_a101(
+	CID varchar(50),
+	CNTRY varchar(50)
+	);
+
+--CREATE TABLE erp_px_cat_g1v2
+CREATE TABLE BRONZE.erp_px_cat_g1v2(id varchar(50), 
+	CAT varchar(50),
+	SUBCAT varchar(50),
+	MAINTENANCE varchar(50)
+	);
+
+--INSERTING ROWS INTO DATABASE SOURCE TO DATABASE 'BEGIN AND COMMIT ARE OPTIONAL'
+CREATE OR REPLACE PROCEDURE bronze.load_bronze()
+AS $$
+DECLARE
+    row_count BIGINT;
+    start_time TIMESTAMPTZ;
+    end_time TIMESTAMPTZ;
+    batch_start_time TIMESTAMPTZ;
+    batch_end_time TIMESTAMPTZ;
+
+BEGIN
+
+    batch_start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Loading Bronze Layer';
+    RAISE NOTICE '========================================';
+
+    RAISE NOTICE '----------------------------------------';
+    RAISE NOTICE 'Loading CRM Tables';
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Load CRM Customer Information
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.crm_cust_info';
+
+    TRUNCATE TABLE bronze.crm_cust_info;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.crm_cust_info';
+
+    COPY bronze.crm_cust_info
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_crm\cust_info.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Load CRM Product Information
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.crm_prd_info';
+
+    TRUNCATE TABLE bronze.crm_prd_info;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.crm_prd_info';
+
+    COPY bronze.crm_prd_info
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_crm\prd_info.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Load CRM Sales Details
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.crm_sales_details';
+
+    TRUNCATE TABLE bronze.crm_sales_details;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.crm_sales_details';
+
+    COPY bronze.crm_sales_details
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_crm\sales_details.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Loading ERP Tables';
+    RAISE NOTICE '========================================';
+
+
+    -- Load ERP Customer Information
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.erp_cust_az12';
+
+    TRUNCATE TABLE bronze.erp_cust_az12;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.erp_cust_az12';
+
+    COPY bronze.erp_cust_az12
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_erp\cust_az12.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Load ERP Location Information
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.erp_loc_a101';
+
+    TRUNCATE TABLE bronze.erp_loc_a101;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.erp_loc_a101';
+
+    COPY bronze.erp_loc_a101
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_erp\loc_a101.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Load ERP Product Category
+    start_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '>> Truncating Table: bronze.erp_px_cat_g1v2';
+
+    TRUNCATE TABLE bronze.erp_px_cat_g1v2;
+
+    RAISE NOTICE '>> Inserting Data Into: bronze.erp_px_cat_g1v2';
+
+    COPY bronze.erp_px_cat_g1v2
+    FROM 'D:\Data engineer journey\sql-data-warehouse-project\datasets\source_erp\px_cat_g1v2.csv'
+    WITH (FORMAT CSV, HEADER TRUE, DELIMITER ',');
+
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+    end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '(% rows affected)', row_count;
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (end_time - start_time));
+
+    RAISE NOTICE '----------------------------------------';
+
+
+    -- Total Batch Load Duration
+    batch_end_time := CLOCK_TIMESTAMP();
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Bronze Layer Loading Completed';
+    RAISE NOTICE '>> Total Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (batch_end_time - batch_start_time));
+    RAISE NOTICE '========================================';
+
+
+-- Exception Handling
+EXCEPTION
+    WHEN OTHERS THEN
+
+        RAISE NOTICE '========================================';
+        RAISE NOTICE 'ERROR OCCURRED DURING LOADING BRONZE LAYER';
+        RAISE NOTICE 'Error Message: %', SQLERRM;
+        RAISE NOTICE 'Error State: %', SQLSTATE;
+        RAISE NOTICE '========================================';
+
+        RAISE;
+
+END;
+$$ LANGUAGE plpgsql;
+call bronze.load_bronze()
