@@ -1,0 +1,689 @@
+/*
+===============================================================================
+Quality Checks: Gold Layer
+===============================================================================
+Script Purpose:
+    This script performs data quality checks to validate the integrity,
+    consistency and accuracy of the Gold layer dimensional data model.
+
+    It performs the following checks:
+    - Uniqueness of surrogate keys in dimension views.
+    - NULL or duplicate business keys.
+    - Data standardization and consistency.
+    - Referential integrity between fact and dimension views.
+    - Missing dimension references.
+    - Invalid date sequences.
+    - Sales, quantity and price consistency.
+    - Record count reconciliation between Silver and Gold layers.
+    - Sales amount and quantity reconciliation.
+    - Unintended record duplication during data integration.
+
+Usage Notes:
+    - Execute these checks after creating the Gold layer views.
+    - Execute each validation query individually.
+    - Investigate unexpected results before reporting and analysis.
+    - This script does not modify existing data.
+===============================================================================
+*/
+
+
+-- ============================================================================
+-- CHECKING ROW COUNTS OF ALL GOLD VIEWS
+-- ============================================================================
+
+SELECT 'dim_customers' AS view_name, COUNT(*) AS total_records
+FROM gold.dim_customers
+
+UNION ALL
+
+SELECT 'dim_products', COUNT(*)
+FROM gold.dim_products
+
+UNION ALL
+
+SELECT 'fact_sales', COUNT(*)
+FROM gold.fact_sales;
+
+
+-- ============================================================================
+-- CHECKING GOLD.DIM_CUSTOMERS
+-- ============================================================================
+
+-- Check for NULLs or duplicate surrogate keys
+-- Expectation: No Results
+
+SELECT
+    customer_key,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_customers
+GROUP BY customer_key
+HAVING COUNT(*) > 1
+    OR customer_key IS NULL;
+
+
+-- Check for NULLs or duplicate customer IDs
+-- Expectation: No Results
+
+SELECT
+    customer_id,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_customers
+GROUP BY customer_id
+HAVING COUNT(*) > 1
+    OR customer_id IS NULL;
+
+
+-- Check for NULLs, empty strings or duplicate customer numbers
+-- Expectation: No Results
+
+SELECT
+    customer_number,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_customers
+GROUP BY customer_number
+HAVING COUNT(*) > 1
+    OR NULLIF(TRIM(customer_number), '') IS NULL;
+
+
+-- Check for unwanted spaces
+-- Expectation: No Results
+
+SELECT
+    customer_number,
+    first_name,
+    last_name,
+    country
+FROM gold.dim_customers
+WHERE customer_number != TRIM(customer_number)
+   OR first_name != TRIM(first_name)
+   OR last_name != TRIM(last_name)
+   OR country != TRIM(country);
+
+
+-- Check gender standardization after data integration
+-- Expectation: MALE, FEMALE, N/A
+
+SELECT DISTINCT
+    gender
+FROM gold.dim_customers;
+
+
+-- Check for unexpected gender values
+-- Expectation: No Results
+
+SELECT *
+FROM gold.dim_customers
+WHERE gender NOT IN ('MALE', 'FEMALE', 'N/A')
+   OR gender IS NULL;
+
+
+-- Check marital status standardization
+-- Expectation: MARRIED, SINGLE, N/A
+
+SELECT DISTINCT
+    marital_status
+FROM gold.dim_customers;
+
+
+-- Check for unexpected marital status values
+-- Expectation: No Results
+
+SELECT *
+FROM gold.dim_customers
+WHERE marital_status NOT IN ('MARRIED', 'SINGLE', 'N/A')
+   OR marital_status IS NULL;
+
+
+-- Check country standardization
+
+SELECT
+    country,
+    COUNT(*) AS total_customers
+FROM gold.dim_customers
+GROUP BY country
+ORDER BY country;
+
+
+-- Check for invalid birth dates
+-- Expectation: No Results
+
+SELECT
+    customer_id,
+    birth_date,
+    create_date
+FROM gold.dim_customers
+WHERE birth_date > CURRENT_DATE
+   OR birth_date > create_date;
+
+
+-- Check gender integration business rules
+-- CRM gender takes priority over ERP gender
+-- Expectation: No Results
+
+SELECT
+    C.customer_id,
+    CC.cst_gndr AS crm_gender,
+    EC.gen AS erp_gender,
+    C.gender AS gold_gender
+FROM gold.dim_customers AS C
+LEFT JOIN silver.crm_cust_info AS CC
+    ON C.customer_id = CC.cst_id
+LEFT JOIN silver.erp_cust_az12 AS EC
+    ON CC.cst_key = EC.cid
+WHERE C.gender IS DISTINCT FROM
+    CASE
+        WHEN CC.cst_gndr != 'N/A' THEN CC.cst_gndr
+        ELSE COALESCE(EC.gen, 'N/A')
+    END;
+
+
+-- Check for missing customers after data integration
+-- Expectation: No Results
+
+SELECT
+    S.cst_id,
+    S.cst_key
+FROM silver.crm_cust_info AS S
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM gold.dim_customers AS G
+    WHERE S.cst_id = G.customer_id
+);
+
+
+-- Compare customer record counts between Silver and Gold
+-- Expectation: Both counts should match
+
+SELECT
+    (SELECT COUNT(*)
+     FROM silver.crm_cust_info) AS silver_customer_count,
+
+    (SELECT COUNT(*)
+     FROM gold.dim_customers) AS gold_customer_count;
+
+
+-- ============================================================================
+-- CHECKING GOLD.DIM_PRODUCTS
+-- ============================================================================
+
+-- Check for NULLs or duplicate surrogate keys
+-- Expectation: No Results
+
+SELECT
+    product_key,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_products
+GROUP BY product_key
+HAVING COUNT(*) > 1
+    OR product_key IS NULL;
+
+
+-- Check for NULLs or duplicate product IDs
+-- Expectation: No Results
+
+SELECT
+    product_id,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_products
+GROUP BY product_id
+HAVING COUNT(*) > 1
+    OR product_id IS NULL;
+
+
+-- Check for duplicate product numbers after data integration
+-- Expectation: No Results
+
+SELECT
+    product_number,
+    COUNT(*) AS duplicate_count
+FROM gold.dim_products
+GROUP BY product_number
+HAVING COUNT(*) > 1
+    OR NULLIF(TRIM(product_number), '') IS NULL;
+
+
+-- Check for unwanted spaces
+-- Expectation: No Results
+
+SELECT
+    product_number,
+    product_name,
+    category,
+    subcategory,
+    product_line
+FROM gold.dim_products
+WHERE product_number != TRIM(product_number)
+   OR product_name != TRIM(product_name)
+   OR category != TRIM(category)
+   OR subcategory != TRIM(subcategory)
+   OR product_line != TRIM(product_line);
+
+
+-- Check for NULL or negative product costs
+-- Expectation: No Results
+
+SELECT
+    product_id,
+    product_name,
+    product_cost
+FROM gold.dim_products
+WHERE product_cost IS NULL
+   OR product_cost < 0;
+
+
+-- Check product line standardization
+
+SELECT DISTINCT
+    product_line
+FROM gold.dim_products;
+
+
+-- Check for unexpected product line values
+-- Expectation: No Results
+
+SELECT *
+FROM gold.dim_products
+WHERE product_line NOT IN (
+    'MOUNTAIN',
+    'ROAD',
+    'OTHER SALES',
+    'TOURING',
+    'N/A'
+)
+OR product_line IS NULL;
+
+
+-- Check for missing product category information
+-- Review unmatched ERP category references
+-- Known source issue: CO_PE category
+
+SELECT
+    product_id,
+    product_number,
+    product_name,
+    category_id,
+    category,
+    subcategory,
+    maintenance
+FROM gold.dim_products
+WHERE category IS NULL
+   OR subcategory IS NULL
+   OR maintenance IS NULL;
+
+
+-- Check maintenance standardization
+-- Expectation: Yes, No or NULL for unmatched categories
+
+SELECT DISTINCT
+    maintenance
+FROM gold.dim_products;
+
+
+-- Check that only current product records are included
+-- Expectation: No Results
+
+SELECT *
+FROM gold.dim_products
+WHERE end_date IS NOT NULL;
+
+
+-- Check for missing product start dates
+-- Expectation: No Results
+
+SELECT *
+FROM gold.dim_products
+WHERE start_date IS NULL;
+
+
+-- Check for missing current products after integration
+-- Expectation: No Results
+
+SELECT
+    S.prd_id,
+    S.prd_key
+FROM silver.crm_prd_info AS S
+WHERE S.prd_end_dt IS NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM gold.dim_products AS G
+      WHERE S.prd_id = G.product_id
+  );
+
+
+-- Compare current Silver products with Gold products
+-- Expectation: Both counts should match
+
+SELECT
+    (SELECT COUNT(*)
+     FROM silver.crm_prd_info
+     WHERE prd_end_dt IS NULL) AS silver_product_count,
+
+    (SELECT COUNT(*)
+     FROM gold.dim_products) AS gold_product_count;
+
+
+-- ============================================================================
+-- CHECKING GOLD.FACT_SALES
+-- ============================================================================
+
+-- Check for NULLs and empty order numbers
+-- Expectation: No Results
+
+SELECT *
+FROM gold.fact_sales
+WHERE NULLIF(TRIM(order_number), '') IS NULL;
+
+
+-- Check for missing foreign keys
+-- Expectation: No Results
+
+SELECT *
+FROM gold.fact_sales
+WHERE customer_key IS NULL
+   OR product_key IS NULL;
+
+
+-- Check for duplicate order and product combinations
+-- Review according to the sales order-line business rules
+
+SELECT
+    order_number,
+    product_key,
+    COUNT(*) AS duplicate_count
+FROM gold.fact_sales
+GROUP BY
+    order_number,
+    product_key
+HAVING COUNT(*) > 1;
+
+
+-- Check referential integrity with customer dimension
+-- Expectation: No Results
+
+SELECT *
+FROM gold.fact_sales AS F
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM gold.dim_customers AS C
+    WHERE F.customer_key = C.customer_key
+);
+
+
+-- Check referential integrity with product dimension
+-- Expectation: No Results
+
+SELECT *
+FROM gold.fact_sales AS F
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM gold.dim_products AS P
+    WHERE F.product_key = P.product_key
+);
+
+
+-- Check for missing dates
+-- Review NULL dates resulting from Silver layer transformations
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE order_date IS NULL
+    ) AS missing_order_dates,
+
+    COUNT(*) FILTER (
+        WHERE shipping_date IS NULL
+    ) AS missing_shipping_dates,
+
+    COUNT(*) FILTER (
+        WHERE due_date IS NULL
+    ) AS missing_due_dates
+
+FROM gold.fact_sales;
+
+
+-- Check for invalid date sequences
+-- Expectation: No Results
+
+SELECT
+    order_number,
+    order_date,
+    shipping_date,
+    due_date
+FROM gold.fact_sales
+WHERE order_date > shipping_date
+   OR order_date > due_date;
+
+
+-- Check data consistency between sales, quantity and unit price
+-- Business Rules:
+-- Sales Amount = Quantity * Unit Price
+-- Sales amount, quantity and unit price must be positive
+-- Expectation: No Results
+
+SELECT
+    order_number,
+    sales_amount,
+    quantity,
+    unit_price,
+    quantity * unit_price AS calculated_sales
+FROM gold.fact_sales
+WHERE sales_amount != quantity * unit_price
+   OR sales_amount IS NULL
+   OR quantity IS NULL
+   OR unit_price IS NULL
+   OR sales_amount <= 0
+   OR quantity <= 0
+   OR unit_price <= 0;
+
+
+-- ============================================================================
+-- CHECKING THE DATA MODEL RELATIONSHIPS
+-- ============================================================================
+
+-- Check connectivity between fact and dimension views
+-- Identify sales records without matching dimension records
+-- Expectation: No Results
+
+SELECT
+    F.order_number,
+    F.customer_key,
+    F.product_key,
+    C.customer_id,
+    P.product_id
+FROM gold.fact_sales AS F
+
+LEFT JOIN gold.dim_customers AS C
+    ON F.customer_key = C.customer_key
+
+LEFT JOIN gold.dim_products AS P
+    ON F.product_key = P.product_key
+
+WHERE C.customer_key IS NULL
+   OR P.product_key IS NULL;
+
+
+-- Check for record multiplication after joining dimensions
+-- Expectation: Both counts should match
+
+SELECT
+    (SELECT COUNT(*)
+     FROM gold.fact_sales) AS before_join,
+
+    (SELECT COUNT(*)
+     FROM gold.fact_sales AS F
+
+     LEFT JOIN gold.dim_customers AS C
+         ON F.customer_key = C.customer_key
+
+     LEFT JOIN gold.dim_products AS P
+         ON F.product_key = P.product_key
+    ) AS after_join;
+
+
+-- ============================================================================
+-- DATA RECONCILIATION BETWEEN SILVER AND GOLD LAYERS
+-- ============================================================================
+
+-- Compare total sales records
+-- Expectation: Both counts should match
+
+SELECT
+    (SELECT COUNT(*)
+     FROM silver.crm_sales_details) AS silver_record_count,
+
+    (SELECT COUNT(*)
+     FROM gold.fact_sales) AS gold_record_count;
+
+
+-- Compare total sales amount
+-- Expectation: Both amounts should match
+
+SELECT
+    (SELECT SUM(sls_sales)
+     FROM silver.crm_sales_details) AS silver_sales_amount,
+
+    (SELECT SUM(sales_amount)
+     FROM gold.fact_sales) AS gold_sales_amount;
+
+
+-- Compare total quantity
+-- Expectation: Both quantities should match
+
+SELECT
+    (SELECT SUM(sls_quantity)
+     FROM silver.crm_sales_details) AS silver_quantity,
+
+    (SELECT SUM(quantity)
+     FROM gold.fact_sales) AS gold_quantity;
+
+
+-- Compare distinct order counts
+-- Expectation: Both counts should match
+
+SELECT
+    (SELECT COUNT(DISTINCT sls_ord_num)
+     FROM silver.crm_sales_details) AS silver_order_count,
+
+    (SELECT COUNT(DISTINCT order_number)
+     FROM gold.fact_sales) AS gold_order_count;
+
+
+-- Complete sales reconciliation summary
+-- Expectation: All corresponding metrics should match
+
+SELECT
+    'SILVER' AS layer_name,
+    COUNT(*) AS total_records,
+    COUNT(DISTINCT sls_ord_num) AS total_orders,
+    SUM(sls_sales) AS total_sales,
+    SUM(sls_quantity) AS total_quantity
+FROM silver.crm_sales_details
+
+UNION ALL
+
+SELECT
+    'GOLD' AS layer_name,
+    COUNT(*) AS total_records,
+    COUNT(DISTINCT order_number) AS total_orders,
+    SUM(sales_amount) AS total_sales,
+    SUM(quantity) AS total_quantity
+FROM gold.fact_sales;
+
+
+-- ============================================================================
+-- FINAL DATA QUALITY RECONCILIATION STATUS
+-- ============================================================================
+
+-- Expectation: All checks should return PASS
+
+SELECT
+    'Customer Record Count' AS quality_check,
+    CASE
+        WHEN (SELECT COUNT(*) FROM silver.crm_cust_info)
+           = (SELECT COUNT(*) FROM gold.dim_customers)
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END AS status
+
+UNION ALL
+
+SELECT
+    'Product Record Count',
+    CASE
+        WHEN (
+            SELECT COUNT(*)
+            FROM silver.crm_prd_info
+            WHERE prd_end_dt IS NULL
+        ) = (SELECT COUNT(*) FROM gold.dim_products)
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END
+
+UNION ALL
+
+SELECT
+    'Sales Record Count',
+    CASE
+        WHEN (SELECT COUNT(*) FROM silver.crm_sales_details)
+           = (SELECT COUNT(*) FROM gold.fact_sales)
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END
+
+UNION ALL
+
+SELECT
+    'Total Sales Amount',
+    CASE
+        WHEN (SELECT SUM(sls_sales) FROM silver.crm_sales_details)
+           = (SELECT SUM(sales_amount) FROM gold.fact_sales)
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END
+
+UNION ALL
+
+SELECT
+    'Total Quantity',
+    CASE
+        WHEN (SELECT SUM(sls_quantity) FROM silver.crm_sales_details)
+           = (SELECT SUM(quantity) FROM gold.fact_sales)
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END
+
+UNION ALL
+
+SELECT
+    'Customer Referential Integrity',
+    CASE
+        WHEN NOT EXISTS (
+            SELECT 1
+            FROM gold.fact_sales AS F
+            LEFT JOIN gold.dim_customers AS C
+                ON F.customer_key = C.customer_key
+            WHERE C.customer_key IS NULL
+        )
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END
+
+UNION ALL
+
+SELECT
+    'Product Referential Integrity',
+    CASE
+        WHEN NOT EXISTS (
+            SELECT 1
+            FROM gold.fact_sales AS F
+            LEFT JOIN gold.dim_products AS P
+                ON F.product_key = P.product_key
+            WHERE P.product_key IS NULL
+        )
+        THEN 'PASS'
+        ELSE 'FAIL'
+    END;
+
+
+-- ============================================================================
+-- END OF GOLD LAYER QUALITY CHECKS
+-- ============================================================================
