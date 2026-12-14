@@ -1,0 +1,406 @@
+CREATE OR REPLACE PROCEDURE silver.load_silver()
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    batch_start TIMESTAMPTZ := CLOCK_TIMESTAMP();
+    started TIMESTAMPTZ;
+    loaded BIGINT;
+    load_step TEXT := 'Truncating Silver tables';
+
+BEGIN
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Loading Silver Layer';
+    RAISE NOTICE '========================================';
+
+    -- ================================================
+    -- TRUNCATE ALL SILVER TABLES
+    -- ================================================
+
+    RAISE NOTICE '>> Truncating all six Silver tables';
+
+    TRUNCATE TABLE
+        silver.crm_cust_info,
+        silver.crm_prd_info,
+        silver.crm_sales_details,
+        silver.erp_cust_az12,
+        silver.erp_loc_a101,
+        silver.erp_px_cat_g1v2;
+
+    RAISE NOTICE '----------------------------------------';
+    RAISE NOTICE 'Loading CRM Tables';
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- LOADING SILVER.CRM_CUST_INFO
+    -- ================================================
+
+    load_step := '[1/6] Loading silver.crm_cust_info';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.crm_cust_info (
+        cst_id,
+        cst_key,
+        cst_firstname,
+        cst_lastname,
+        cst_marital_status,
+        cst_gndr,
+        cst_create_date
+    )
+    SELECT
+        cst_id,
+        cst_key,
+
+        -- Remove unwanted spaces
+        TRIM(cst_firstname) AS cst_firstname,
+        TRIM(cst_lastname) AS cst_lastname,
+
+        -- Standardize marital status
+        CASE
+            WHEN TRIM(cst_marital_status) = 'M' THEN 'MARRIED'
+            WHEN TRIM(cst_marital_status) = 'S' THEN 'SINGLE'
+            ELSE 'N/A'
+        END AS cst_marital_status,
+
+        -- Standardize gender
+        CASE
+            WHEN cst_gndr = 'M' THEN 'MALE'
+            WHEN cst_gndr = 'F' THEN 'FEMALE'
+            ELSE 'N/A'
+        END AS cst_gndr,
+
+        cst_create_date
+
+    FROM (
+        SELECT *,
+            ROW_NUMBER() OVER (
+                PARTITION BY cst_id
+                ORDER BY cst_create_date DESC
+            ) AS rn
+        FROM bronze.crm_cust_info
+        WHERE cst_id IS NOT NULL
+    ) AS ranked
+
+    -- Keep the latest customer record
+    WHERE rn = 1;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- LOADING SILVER.CRM_PRD_INFO
+    -- ================================================
+
+    load_step := '[2/6] Loading silver.crm_prd_info';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.crm_prd_info (
+        prd_id,
+        cat_id,
+        prd_key,
+        prd_nm,
+        prd_cost,
+        prd_line,
+        prd_start_dt,
+        prd_end_dt
+    )
+    SELECT
+        prd_id,
+
+        -- Extract category ID
+        REPLACE(SUBSTRING(prd_key, 1, 5), '-', '_') AS cat_id,
+
+        -- Extract product key
+        SUBSTRING(prd_key, 7) AS prd_key,
+
+        prd_nm,
+
+        -- Handle NULL product costs
+        COALESCE(prd_cost, 0) AS prd_cost,
+
+        -- Standardize product line
+        CASE
+            WHEN TRIM(prd_line) = 'M' THEN 'MOUNTAIN'
+            WHEN TRIM(prd_line) = 'R' THEN 'ROAD'
+            WHEN TRIM(prd_line) = 'S' THEN 'OTHER SALES'
+            WHEN TRIM(prd_line) = 'T' THEN 'TOURING'
+            ELSE 'N/A'
+        END AS prd_line,
+
+        prd_start_dt,
+
+        -- Calculate end date using the next start date
+        LEAD(prd_start_dt) OVER (
+            PARTITION BY prd_key
+            ORDER BY prd_start_dt
+        ) - 1 AS prd_end_dt
+
+    FROM bronze.crm_prd_info;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- LOADING SILVER.CRM_SALES_DETAILS
+    -- ================================================
+
+    load_step := '[3/6] Loading silver.crm_sales_details';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.crm_sales_details (
+        sls_ord_num,
+        sls_prd_key,
+        sls_cust_id,
+        sls_order_dt,
+        sls_ship_dt,
+        sls_due_dt,
+        sls_sales,
+        sls_quantity,
+        sls_price
+    )
+    SELECT
+        sls_ord_num,
+        sls_prd_key,
+        sls_cust_id,
+
+        -- Validate and convert order date
+        CASE
+            WHEN sls_order_dt IS NULL
+              OR sls_order_dt <= 0
+              OR LENGTH(sls_order_dt::VARCHAR) != 8
+              OR NOT pg_input_is_valid(sls_order_dt::VARCHAR, 'date')
+            THEN NULL
+            ELSE sls_order_dt::VARCHAR::DATE
+        END AS sls_order_dt,
+
+        -- Validate and convert shipping date
+        CASE
+            WHEN sls_ship_dt IS NULL
+              OR sls_ship_dt <= 0
+              OR LENGTH(sls_ship_dt::VARCHAR) != 8
+              OR NOT pg_input_is_valid(sls_ship_dt::VARCHAR, 'date')
+            THEN NULL
+            ELSE sls_ship_dt::VARCHAR::DATE
+        END AS sls_ship_dt,
+
+        -- Validate and convert due date
+        CASE
+            WHEN sls_due_dt IS NULL
+              OR sls_due_dt <= 0
+              OR LENGTH(sls_due_dt::VARCHAR) != 8
+              OR NOT pg_input_is_valid(sls_due_dt::VARCHAR, 'date')
+            THEN NULL
+            ELSE sls_due_dt::VARCHAR::DATE
+        END AS sls_due_dt,
+
+        -- Recalculate missing or incorrect sales
+        -- Business rule: Sales = Quantity * Price
+        CASE
+            WHEN sls_sales IS NULL
+              OR sls_sales <= 0
+              OR sls_sales != sls_quantity * ABS(sls_price)
+            THEN sls_quantity * ABS(sls_price)
+            ELSE sls_sales
+        END AS sls_sales,
+
+        sls_quantity,
+
+        -- Recalculate missing or incorrect prices
+        -- Prevent division by zero
+        CASE
+            WHEN sls_price IS NULL
+              OR sls_price <= 0
+            THEN ABS(sls_sales::NUMERIC) / NULLIF(sls_quantity, 0)
+            ELSE sls_price
+        END AS sls_price
+
+    FROM bronze.crm_sales_details;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Loading ERP Tables';
+    RAISE NOTICE '========================================';
+
+    -- ================================================
+    -- LOADING SILVER.ERP_CUST_AZ12
+    -- ================================================
+
+    load_step := '[4/6] Loading silver.erp_cust_az12';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.erp_cust_az12 (
+        cid,
+        bdate,
+        gen
+    )
+    SELECT
+
+        -- Remove NAS prefix
+        CASE
+            WHEN cid LIKE 'NAS%' THEN SUBSTRING(cid, 4)
+            ELSE cid
+        END AS cid,
+
+        -- Handle future birth dates
+        CASE
+            WHEN bdate > CURRENT_DATE THEN NULL
+            ELSE bdate
+        END AS bdate,
+
+        -- Standardize gender
+        CASE
+            WHEN UPPER(TRIM(gen)) IN ('FEMALE', 'F') THEN 'FEMALE'
+            WHEN UPPER(TRIM(gen)) IN ('MALE', 'M') THEN 'MALE'
+            ELSE 'N/A'
+        END AS gen
+
+    FROM bronze.erp_cust_az12;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- LOADING SILVER.ERP_LOC_A101
+    -- ================================================
+
+    load_step := '[5/6] Loading silver.erp_loc_a101';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.erp_loc_a101 (
+        cid,
+        cntry
+    )
+    SELECT
+
+        -- Remove hyphens from customer ID
+        REPLACE(cid, '-', '') AS cid,
+
+        -- Standardize country names
+        CASE
+            WHEN TRIM(cntry) IN ('Germany', 'DE') THEN 'Germany'
+            WHEN TRIM(cntry) IN ('United States', 'US', 'USA')
+                THEN 'United States'
+            WHEN TRIM(cntry) = '' OR cntry IS NULL THEN 'N/A'
+            ELSE TRIM(cntry)
+        END AS cntry
+
+    FROM bronze.erp_loc_a101;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- LOADING SILVER.ERP_PX_CAT_G1V2
+    -- ================================================
+
+    load_step := '[6/6] Loading silver.erp_px_cat_g1v2';
+
+    RAISE NOTICE '%', load_step;
+
+    started := CLOCK_TIMESTAMP();
+
+    INSERT INTO silver.erp_px_cat_g1v2 (
+        id,
+        cat,
+        subcat,
+        maintenance
+    )
+    SELECT
+        id,
+        cat,
+        subcat,
+        maintenance
+    FROM bronze.erp_px_cat_g1v2;
+
+    GET DIAGNOSTICS loaded = ROW_COUNT;
+
+    RAISE NOTICE '>> Rows Inserted: %', loaded;
+
+    RAISE NOTICE '>> Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - started));
+
+    RAISE NOTICE '----------------------------------------';
+
+    -- ================================================
+    -- TOTAL BATCH LOAD DURATION
+    -- ================================================
+
+    RAISE NOTICE '========================================';
+    RAISE NOTICE 'Silver Layer Loading Completed';
+    RAISE NOTICE '>> Total Load Duration: % seconds',
+        EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - batch_start));
+    RAISE NOTICE '========================================';
+
+    -- ================================================
+    -- EXCEPTION HANDLING
+    -- ================================================
+
+EXCEPTION
+    WHEN OTHERS THEN
+
+        RAISE NOTICE '========================================';
+        RAISE NOTICE 'ERROR OCCURRED DURING SILVER LAYER LOAD';
+        RAISE NOTICE 'Failed Step: %', load_step;
+        RAISE NOTICE 'Error Message: %', SQLERRM;
+        RAISE NOTICE 'Error State: %', SQLSTATE;
+
+        RAISE NOTICE 'Elapsed Time: % seconds',
+            EXTRACT(EPOCH FROM (CLOCK_TIMESTAMP() - batch_start));
+
+        RAISE NOTICE 'Changes from this load were rolled back.';
+        RAISE NOTICE '========================================';
+
+        RAISE;
+
+END;
+$$;
+CALL silver.load_silver();
+
+
