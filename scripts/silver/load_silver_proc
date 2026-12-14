@@ -1,3 +1,55 @@
+/*
+===============================================================================
+Stored Procedure: Load Silver Layer (Bronze -> Silver)
+===============================================================================
+Script Purpose:
+    This stored procedure loads cleaned, standardized and transformed data
+    into the 'silver' schema from the 'bronze' schema using PostgreSQL.
+
+    It performs the following actions:
+    - Truncates all six Silver tables before loading data.
+    - Uses INSERT INTO SELECT statements to load data from Bronze tables.
+    - Removes duplicate customer records using ROW_NUMBER().
+    - Excludes records with missing customer IDs.
+    - Removes unwanted leading and trailing spaces.
+    - Standardizes gender, marital status, product lines and country names.
+    - Handles NULL, empty and invalid values according to business rules.
+    - Extracts product category IDs and product keys.
+    - Calculates historical product end dates using LEAD().
+    - Validates and converts integer date columns into DATE data types.
+    - Recalculates missing or inconsistent sales and price values.
+    - Standardizes customer identifiers across CRM and ERP systems.
+    - Uses GET DIAGNOSTICS to retrieve the number of rows inserted.
+    - Tracks the execution time for each table and the entire batch.
+    - Uses RAISE NOTICE to display loading progress and execution details.
+    - Handles exceptions and displays error messages and SQLSTATE codes.
+    - Identifies the failed loading step.
+    - Re-raises exceptions to report unsuccessful executions.
+
+Loading Strategy:
+    Full Load (Truncate and Insert).
+
+Parameters:
+    None.
+    This stored procedure does not accept any parameters or return any values.
+
+Prerequisites:
+    - The Bronze and Silver schemas must already exist.
+    - All corresponding Bronze and Silver tables must already exist.
+    - The Bronze layer must contain the required source data.
+    - The executing role must have the required database permissions.
+
+Error Handling:
+    If an error occurs during execution, PostgreSQL rolls back the changes
+    made within the protected procedure block, preserving the previous
+    Silver layer data.
+
+Usage Example:
+    CALL silver.load_silver();
+
+===============================================================================
+*/
+
 CREATE OR REPLACE PROCEDURE silver.load_silver()
 LANGUAGE plpgsql
 AS $$
